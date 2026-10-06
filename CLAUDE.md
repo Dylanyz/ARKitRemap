@@ -17,9 +17,11 @@ knowledge of its own. One home per fact — never restate, link.
 Users never need `dev/`. Hard rule: **v2's mapping numbers were AI-guessed and must NOT feed
 the definition** — see [reference/history.md](reference/history.md).
 
-## Maintenance contract (every session that learns something)
+## Maintenance contract (when a session learns something that passes the bar)
 
-A learning lands in **exactly one** primary home:
+Only what a future agent would get wrong or lose real time on without it; skip the obvious, the one-off, and
+anything already written (grep its home first). Fewer is better; an empty list is fine. A learning lands in
+**exactly one** primary home:
 
 | Learning | Home |
 |---|---|
@@ -29,7 +31,7 @@ A learning lands in **exactly one** primary home:
 | A new fact / explanation / measurement | the matching `reference/` file, dated, evidence linked in `dev/reports/` |
 | Script behavior wrong | the script itself |
 
-Then always: one Revision Log line in [reference/README.md](reference/README.md);
+When you did save one: add a Revision Log line in [reference/README.md](reference/README.md);
 `CHANGELOG.md` if user-visible. Never duplicate content across layers — link. Playbooks stay
 one screen, no explanations, "By hand" + "Agent" lanes both present.
 
