@@ -215,3 +215,21 @@ This is a **QA / interpretability improvement**, not a change to synthesis math 
 CPAL section 14 / LICENSE Exhibit B: wherever ARKitRemap shows UI (the Content Browser menu entries and
 their dialogs), show "Dylan Gitalis · https://youtube.com/@madricetv" with a link to
 https://github.com/Dylanyz/ARKitRemap, and print it once when the scripts run (LICENSE Exhibit B).
+
+## Next: ship as a UE plugin (decided 2026-10-20, deferred)
+
+Wait until the current production no longer depends on the copied `/Game/ARKitRemap/` assets; don't
+break a working install mid-production. Goal: a content + Python plugin (no C++) instead of "copy the
+uassets into `Content/ARKitRemap/`".
+
+- Layout: `Plugin/ARKitRemap/` subfolder holding `.uplugin`, `Content/` (uassets) and
+  `Content/Python/` (scripts), so `dev/`, `reference/`, `playbooks/` never ship.
+- `.uplugin` declares the RigMapper plugin dependency (today a missing RigMapper fails silently).
+- Assets move from `/Game/ARKitRemap/...` to `/ARKitRemap/...`: move them in-editor so internal
+  references are fixed up, re-save in 5.8; keep `RM_MHA_to_ARKit.json` as the source of truth.
+- Projects using the copied assets need their references repointed (redirectors or a fix-up script);
+  find them before switching.
+- Scripts become importable from `Content/Python`; Content Browser menu entries for convert / CSV /
+  face tuner (carries the licence credit above).
+- Rewrite install docs: `uassets/README.md`, playbooks, `verify_setup.py` path checks,
+  `scripts/README.md`, CHANGELOG; plugin hub table row ("Installed as").
