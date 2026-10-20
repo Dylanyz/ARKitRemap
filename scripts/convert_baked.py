@@ -9,6 +9,9 @@ Config via env vars:
                       Empty = use the current Content Browser selection.
   ARKITREMAP_MESH     asset path of the target ARKit skeletal mesh (REQUIRED)
   ARKITREMAP_SUFFIX   output name suffix (default "_ARKit")
+  ARKITREMAP_ADDITIVE "1" = save the result as an additive anim (local space, ref-pose base), so it layers its curves
+                      over a body animation instead of replacing it. In Sequencer keep it in the same sequence as the
+                      body anim (see reference/gotchas.md#additive-face-layer).
 """
 
 import os
@@ -18,6 +21,7 @@ CONFIG = {
     "sources": [p for p in os.environ.get("ARKITREMAP_SOURCES", "").split(";") if p],
     "mesh": os.environ.get("ARKITREMAP_MESH", ""),
     "suffix": os.environ.get("ARKITREMAP_SUFFIX", "_ARKit"),
+    "additive": os.environ.get("ARKITREMAP_ADDITIVE", "") == "1",
 }
 
 GOTCHAS = "reference/gotchas.md"
@@ -64,6 +68,9 @@ for seq in sources:
     result = unreal.RigMapperEditorSubsystem.convert_anim_sequence_new(
         seq, mesh, [definition], out_dir, name)
     if result:
+        if CONFIG["additive"]:
+            result.set_editor_property("additive_anim_type", unreal.AdditiveAnimationType.AAT_LOCAL_SPACE_BASE)
+            result.set_editor_property("ref_pose_type", unreal.AdditiveBasePoseType.ABPT_REF_POSE)
         unreal.EditorAssetLibrary.save_loaded_asset(result)
         converted += 1
         print("PASS: %s -> %s/%s" % (seq.get_name(), pkg, name))

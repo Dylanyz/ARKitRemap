@@ -123,6 +123,14 @@ a confusing "not a valid Alembic" error.
 **Cause:** the CSV had the exact same name as an asset in that folder.
 **Fix:** the exporter writes `<name>_LLF.csv` for this reason; keep the suffix.
 
+## additive-face-layer {#additive-face-layer}
+
+**Symptom:** an ARKit face anim baked additive (`ARKITREMAP_ADDITIVE=1`) plays on a character in Sequencer, but its
+curves read 0 (face neutral) wherever the body animation plays; with the body muted the face works.
+**Cause:** the face section sits in a parent sequence and the body section in a subsequence. Across sequence levels the
+additive curves were lost (UE 5.8.3, measured 2026-10-20; engine cause not found).
+**Fix:** put the face section in the same sequence as the body section, on its own row.
+
 ## mirrored-source {#mirrored-source}
 
 **Symptom:** the character's left/right appears swapped vs. the performer.

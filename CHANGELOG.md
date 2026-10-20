@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `scripts/convert_baked.py`: `ARKITREMAP_ADDITIVE=1` saves the converted anim as additive (local space, ref-pose
+  base) so the face layers over a body animation. Gotcha: keep it in the same sequence as the body
+  ([additive-face-layer](reference/gotchas.md#additive-face-layer)).
+
 ## v3.2.0 — 2026-08-24
 
 **Repo redesign (ground zero).** No change to the remap itself; everything about finding and
