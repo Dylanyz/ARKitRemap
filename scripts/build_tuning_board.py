@@ -15,9 +15,14 @@ writes only curves. If a mesh vanishes or turns to "ribbons" when the board is o
 
 Per input channel (an ARKit curve + its In_<ch> control, e.g. Blink_L <- EyeBlinkLeft):
     x = curve + In_<ch>
+    x = x - Drift * slow(x)          high-pass / drift removal; slow = one-pole average over (3 + DriftSecAdd) s
     n = clamp((x - Threshold) / ((1 - CeilingDrop) - Threshold), 0, 1)
-    y = clamp(Offset + (1 + GainAdd) * n ^ (2 ^ GammaLog2), 0, 1 - MaxDrop)
-    pairs (L/R): y_L = lerp(y_L, (y_L + y_R) / 2, Link)      groups: y = lerp-accumulate(y, 1 - Smooth)
+    y = clamp(Offset + (1 + GainAdd) * n ^ (2 ^ GammaLog2), Floor, 1 - MaxDrop)
+    pairs (L/R): y_L = lerp(y_L, (y_L + y_R) / 2, Link)
+    y = lerp-accumulate(y, 1 - Smooth)                   low-pass
+Smooth and Drift are one-pole filters with state: exact when played forward (renders, playback), approximate while
+scrubbing (they settle within about a second). They assume a 30 fps evaluation rate (FPS below).
+The face tuner window (face_tuner.py) is the artist front end: it writes these controls' initial values.
 Per output morph:  out = clamp((1 + IntensityAdd) * sum((w0 + W_<out>__<in>) * y_in) + sum(Expr on it), 0, 1)
 (w0 = the profile's default weight.) All raw inputs are read once up front (written to a scratch curve) so an
 output that shares an input's name can't feed a later read.
@@ -32,8 +37,11 @@ import unreal
 
 V = unreal.Vector2D
 SHAPE = [("Threshold", 0.0, 0.0, 0.95), ("CeilingDrop", 0.0, 0.0, 0.95), ("GammaLog2", 0.0, -2.0, 2.0),
-         ("GainAdd", 0.0, -1.0, 2.0), ("Offset", 0.0, -1.0, 1.0), ("MaxDrop", 0.0, 0.0, 1.0)]
+         ("GainAdd", 0.0, -1.0, 2.0), ("Offset", 0.0, -1.0, 1.0), ("MaxDrop", 0.0, 0.0, 1.0), ("Floor", 0.0, 0.0, 1.0),
+         ("Smooth", 0.0, 0.0, 0.98), ("Drift", 0.0, 0.0, 1.0), ("DriftSecAdd", 0.0, -2.5, 27.0)]
 SCRATCH = "TuningBoard_Prefetch"
+FPS = 30.0
+DRIFT_SEC = 3.0
 
 
 class _B:
@@ -134,9 +142,6 @@ def build(profile_path):
     g_link = _null(hc, "Link", g_root)
     for l, r in pairs:
         b.control("Link_%s" % l.rsplit("_", 1)[0], g_link, 0.0, 0.0, 1.0)
-    g_smooth = _null(hc, "Smooth", g_root)
-    for gname in groups:
-        b.control("Smooth_" + gname, g_smooth, 0.0, 0.0, 0.98)
     g_map = _null(hc, "Map", g_root)
     for out, terms in outputs.items():
         for ch, w in terms.items():
@@ -174,8 +179,17 @@ def build(profile_path):
     for i, ch in enumerate(inputs):
         y = i * 300
         ctl = lambda p: b.get_ctl("%s_%s" % (ch, p), -1200, y + 40 * SHAPE.index(next(s for s in SHAPE if s[0] == p)))
+        # drift removal (high-pass): subtract Drift x a slow one-pole average of the input
+        win = b.math("Add", DRIFT_SEC, ctl("DriftSecAdd"), -1150, y - 80)
+        slow_blend = b.math("Div", 1.0, b.math("Mul", win, FPS, -1100, y - 80), -1050, y - 80)
+        slow = b.node("/Script/RigVM.RigVMFunction_AccumulateFloatLerp", -1000, y - 80)
+        b.link(raw[ch], slow + ".TargetValue")
+        b.link(raw[ch], slow + ".InitialValue")
+        b.link(slow_blend, slow + ".Blend")
+        b.pin(slow + ".bIntegrateDeltaTime", False)
+        hp = b.math("Sub", raw[ch], b.math("Mul", slow + ".Result", ctl("Drift"), -950, y - 80), -925, y - 80)
         rm = b.node("/Script/RigVM.RigVMFunction_MathFloatRemap", -900, y)
-        b.link(raw[ch], rm + ".Value")
+        b.link(hp, rm + ".Value")
         b.link(ctl("Threshold"), rm + ".SourceMinimum")
         b.link(b.math("Sub", 1.0, ctl("CeilingDrop"), -1050, y), rm + ".SourceMaximum")
         b.pin(rm + ".TargetMinimum", 0.0)
@@ -186,7 +200,7 @@ def build(profile_path):
         v = b.math("Add", v, ctl("Offset"), -400, y)
         cl = b.node("/Script/RigVM.RigVMFunction_MathFloatClamp", -250, y)
         b.link(v, cl + ".Value")
-        b.pin(cl + ".Minimum", 0.0)
+        b.link(ctl("Floor"), cl + ".Minimum")
         b.link(b.math("Sub", 1.0, ctl("MaxDrop"), -350, y), cl + ".Maximum")
         shaped[ch] = cl + ".Result"
 
@@ -202,17 +216,16 @@ def build(profile_path):
             b.link(k, lp + ".T")
             linked[ch] = lp + ".Result"
 
-    final = dict(linked)
-    for gi, (gname, chans) in enumerate(groups.items()):
-        y = 24000 + gi * 600
-        blend = b.math("Sub", 1.0, b.get_ctl("Smooth_" + gname, 300, y), 400, y)
-        for j, ch in enumerate(chans):
-            ac = b.node("/Script/RigVM.RigVMFunction_AccumulateFloatLerp", 550, y + j * 120)
-            b.link(linked[ch], ac + ".TargetValue")
-            b.link(linked[ch], ac + ".InitialValue")
-            b.link(blend, ac + ".Blend")
-            b.pin(ac + ".bIntegrateDeltaTime", False)
-            final[ch] = ac + ".Result"
+    final = {}
+    for j, ch in enumerate(inputs):
+        y = 24000 + j * 150
+        blend = b.math("Sub", 1.0, b.get_ctl("%s_Smooth" % ch, 300, y), 400, y)
+        ac = b.node("/Script/RigVM.RigVMFunction_AccumulateFloatLerp", 550, y)
+        b.link(linked[ch], ac + ".TargetValue")
+        b.link(linked[ch], ac + ".InitialValue")
+        b.link(blend, ac + ".Blend")
+        b.pin(ac + ".bIntegrateDeltaTime", False)
+        final[ch] = ac + ".Result"
 
     # outputs: non-input names first, then names that are also inputs (all reads already prefetched anyway)
     input_curves = {c.lower() for c in inputs.values()}
