@@ -26,7 +26,13 @@ Judge a board change from a forward render, not stills: mdr_tools.capture.shot s
 Expr_Blink keyed to 1 (measured 2026-12-06, cause unknown), and a one-frame seek never builds the Drift/Smooth state.
 The face tuner window (face_tuner.py) is the artist front end: it writes these controls' initial values.
 Per output morph:  out = clamp((1 + IntensityAdd) * sum((w0 + W_<out>__<in>) * y_in) + sum(Expr on it), 0, 1)
-(w0 = the profile's default weight.) All raw inputs are read once up front (written to a scratch curve) so an
+(w0 = the profile's default weight.) Optional, per profile (2026-12-06, Spi1/Spec movie-style lens poses):
+  "ramps" {"<morph>__<ch>": [a, b] | [a, b, c]}: y_in goes through an eased ramp (0 at a -> 1 at b) or tent (up a->b,
+      down b->c) before the weight, so a half pose and a full pose on one input crossfade instead of adding.
+  "budgets" [[morph, ...], ...]: after the per-morph clamp, a group shares one unit of weight in priority order: the
+      first morph keeps its value, each later one gets min(its value, what is left) (one dominant pose; stacked lid
+      shapes tear the mask, and a normalizing scale would stop a full blink from closing).
+All raw inputs are read once up front (written to a scratch curve) so an
 output that shares an input's name can't feed a later read.
 
 Run inside the editor:  exec(open(r"<repo>/scripts/build_tuning_board.py").read()); build("<profile.json>")
@@ -234,12 +240,37 @@ def build(profile_path):
     morphs = list(dict.fromkeys(list(outputs) + [m for s in exprs.values() for m in s.values()]))
     morphs.sort(key=lambda m: m.lower() in input_curves)
     inten = b.math("Add", 1.0, b.get_ctl("IntensityAdd", 800, -200), 850, -200)
+    ramps = prof.get("ramps", {})
+
+    def eased(src, lo, hi, x, y):
+        # smoothstep of clamp((src - lo) / (hi - lo), 0, 1): eased 0 -> 1 between lo and hi
+        rm = b.node("/Script/RigVM.RigVMFunction_MathFloatRemap", x, y)
+        b.link(src, rm + ".Value")
+        for p, val in (("SourceMinimum", lo), ("SourceMaximum", hi), ("TargetMinimum", 0.0), ("TargetMaximum", 1.0)):
+            b.pin(rm + "." + p, float(val))
+        b.pin(rm + ".bClamp", True)
+        t = rm + ".Result"
+        return b.math("Mul", b.math("Mul", t, t, x + 40, y), b.math("Sub", 3.0, b.math("Mul", t, 2.0, x + 40, y + 20), x + 60, y + 20), x + 80, y)
+
+    def ramped(src, spec, x, y):
+        # [a, b]: eased ramp 0 at a -> 1 at b. [a, b, c]: tent, up a->b, down b->c. Same-input tents/ramps that
+        # share breakpoints sum to 1 (a crossfade between poses, never an add).
+        if len(spec) == 2:
+            return eased(src, spec[0], spec[1], x, y)
+        up = eased(src, spec[0], spec[1], x, y)
+        down = b.math("Sub", 1.0, eased(src, spec[1], spec[2], x, y + 40), x + 100, y + 40)
+        return b.math("Min", up, down, x + 120, y)
+
+    pre = {}
     for i, m in enumerate(morphs):
         y = i * 160
         v = None
         for ch, w0 in outputs.get(m, {}).items():
             w = b.math("Add", float(w0), b.get_ctl("W_%s__%s" % (m, ch), 900, y), 980, y)
-            t = b.math("Mul", final[ch], w, 1050, y)
+            src = final[ch]
+            if "%s__%s" % (m, ch) in ramps:
+                src = ramped(src, ramps["%s__%s" % (m, ch)], 1000, y + 60)
+            t = b.math("Mul", src, w, 1050, y)
             v = t if v is None else b.math("Add", v, t, 1200, y)
         if v is not None:
             v = b.math("Mul", v, inten, 1350, y)
@@ -252,9 +283,23 @@ def build(profile_path):
         b.link(v, cl + ".Value")
         b.pin(cl + ".Minimum", 0.0)
         b.pin(cl + ".Maximum", 1.0)
-        st = b.node("/Script/ControlRig.RigUnit_SetCurveValue", 1900, y)
+        pre[m] = cl + ".Result"
+    # budgets: each group's morphs share one unit of weight in priority order (the first keeps its value, each later
+    # one gets at most what is left), so poses that would stack (blink + squint, blink + mad) give way to the
+    # dominant one instead of tearing the mesh, and a full blink still closes fully
+    for gi, group in enumerate(prof.get("budgets", [])):
+        members = [m for m in group if m in pre]
+        if len(members) < 2:
+            continue
+        y = 30000 + gi * 200
+        left = b.math("Sub", 1.0, pre[members[0]], 1750, y)
+        for k, m in enumerate(members[1:]):
+            pre[m] = b.math("Min", pre[m], left, 1800, y + 30 * k)
+            left = b.math("Sub", left, pre[m], 1850, y + 30 * k)
+    for i, m in enumerate(morphs):
+        st = b.node("/Script/ControlRig.RigUnit_SetCurveValue", 1900, i * 160)
         b.pin(st + ".Curve", m)
-        b.link(cl + ".Result", st + ".Value")
+        b.link(pre[m], st + ".Value")
         b.link(last_exec, st + ".ExecutePin")
         last_exec = st + ".ExecutePin"
 
