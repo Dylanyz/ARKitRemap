@@ -22,6 +22,8 @@ Per input channel (an ARKit curve + its In_<ch> control, e.g. Blink_L <- EyeBlin
     y = lerp-accumulate(y, 1 - Smooth)                   low-pass
 Smooth and Drift are one-pole filters with state: exact when played forward (renders, playback), approximate while
 scrubbing (they settle within about a second). They assume a 30 fps evaluation rate (FPS below).
+Judge a board change from a forward render, not stills: mdr_tools.capture.shot showed no lens change on Spec even with
+Expr_Blink keyed to 1 (measured 2026-12-06, cause unknown), and a one-frame seek never builds the Drift/Smooth state.
 The face tuner window (face_tuner.py) is the artist front end: it writes these controls' initial values.
 Per output morph:  out = clamp((1 + IntensityAdd) * sum((w0 + W_<out>__<in>) * y_in) + sum(Expr on it), 0, 1)
 (w0 = the profile's default weight.) All raw inputs are read once up front (written to a scratch curve) so an
